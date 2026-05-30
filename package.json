@@ -1,0 +1,17 @@
+{
+  "name": "spx-spread-trader",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "api:dev": "uvicorn app.main:app --reload --app-dir apps/api",
+    "api:test": "python -m pytest -q apps/api/tests",
+    "web:dev": "npm --workspace apps/web run dev",
+    "web:build": "npm --workspace apps/web run build",
+    "dev": "npm run web:dev",
+    "test": "npm run api:test"
+  }
+}
+

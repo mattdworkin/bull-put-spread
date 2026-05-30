@@ -1,0 +1,52 @@
+from decimal import Decimal
+from uuid import UUID
+
+from app.schemas import BullPutSpreadCandidate, OrderLeg, SpreadOrder
+from app.services.calculations import money
+
+
+class SpreadOrderBuilder:
+    def build_opening_order(
+        self,
+        candidate: BullPutSpreadCandidate,
+        quantity: int = 1,
+        limit_price: Decimal | None = None,
+        candidate_id: UUID | None = None,
+        manual_approval_id: UUID | None = None,
+        dry_run: bool = False,
+    ) -> SpreadOrder:
+        if quantity < 1:
+            raise ValueError("quantity must be at least 1")
+        credit = money(limit_price or candidate.credit_mid)
+        return SpreadOrder(
+            strategy="BULL_PUT_SPREAD",
+            underlying=candidate.underlying,
+            quantity=quantity,
+            price_type="NET_CREDIT",
+            limit_price=credit,
+            time_in_force="DAY",
+            candidate_id=candidate_id,
+            manual_approval_id=manual_approval_id,
+            dry_run=dry_run,
+            legs=[
+                OrderLeg(
+                    action="SELL_TO_OPEN",
+                    option_type="PUT",
+                    strike=candidate.short_put.strike,
+                    expiration=candidate.expiration,
+                    quantity=quantity,
+                    broker_contract_id=candidate.short_put.broker_contract_id,
+                    delta=candidate.short_put.delta,
+                ),
+                OrderLeg(
+                    action="BUY_TO_OPEN",
+                    option_type="PUT",
+                    strike=candidate.long_put.strike,
+                    expiration=candidate.expiration,
+                    quantity=quantity,
+                    broker_contract_id=candidate.long_put.broker_contract_id,
+                    delta=candidate.long_put.delta,
+                ),
+            ],
+        )
+
