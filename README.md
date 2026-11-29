@@ -47,6 +47,8 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
+On macOS/Linux: use `source .venv/bin/activate` instead of `.venv\Scripts\activate`, and `cp .env.example .env` instead of `copy .env.example .env`.
+
 Frontend:
 
 ```bash
@@ -54,6 +56,8 @@ npm install
 copy apps\web\.env.local.example apps\web\.env.local
 npm run web:dev
 ```
+
+On macOS/Linux: use `cp apps/web/.env.local.example apps/web/.env.local` instead of `copy apps\web\.env.local.example apps\web\.env.local`.
 
 Then open `http://localhost:3000`.
 
