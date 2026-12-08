@@ -13,7 +13,9 @@ def create_app() -> FastAPI:
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=True,
+        # Dashboard uses plain API requests, not browser credentials;
+        # keep credentialed CORS off so widening origins stays safe.
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
