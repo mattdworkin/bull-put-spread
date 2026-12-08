@@ -1,109 +1,107 @@
-# SPX Spread Trader
+# Bull Put Spread Timing Tool
 
-Paper-first SPX bull put spread scanner, risk engine, dashboard, and position monitor.
+An entry/exit indicator for SPX bull put spreads. It answers two questions:
 
-The app is safe by default:
+1. **Is now a good time to enter?** `signal` scans for spreads that pass the
+   entry filters and grades the best setup: `ENTER`, `WATCH`, or `NO_TRADE`,
+   with the reasons.
+2. **When should I exit?** `positions` marks open paper positions and reports
+   `HOLD`, `TAKE_PROFIT`, `STOP_LOSS`, `DELTA_BREACH`, or `EXPIRATION_RISK`,
+   with the actual price levels.
 
-- `BROKER_MODE=paper`
-- `LIVE_TRADING_ENABLED=false`
-- `REQUIRE_MANUAL_APPROVAL=true`
-- no market orders
-- no naked short puts
-- no live broker submission path in v1
+## Honest status
 
-## Stack
+- **Market data is mock.** The indicator logic, filters, scoring, risk checks,
+  and exit triggers are real; the quotes feeding them are simulated
+  (`MARKET_DATA_MODE=mock` is the only mode). Every command prints this.
+- **Paper only.** There is no live-trading or real-broker submission path.
+  Safety defaults: `BROKER_MODE=paper`, `LIVE_TRADING_ENABLED=false`,
+  `REQUIRE_MANUAL_APPROVAL=true`, no market orders, no naked short puts.
+- A FastAPI backend and Next.js dashboard are included for browsing the same
+  data, but the CLI is the tool; the dashboard is optional.
 
-- Backend: FastAPI, SQLAlchemy 2.x, Alembic, PostgreSQL, APScheduler
-- Frontend: Next.js App Router, TypeScript, Tailwind
-- Data/broker v1: mock SPX/SPXW market data and paper broker
+## Quickstart (one command)
 
-## Repository Layout
-
-```text
-apps/
-  api/      FastAPI backend, services, SQLAlchemy models, Alembic, tests
-  web/      Next.js dashboard
-packages/
-  shared/   Shared TypeScript types
-```
-
-## Local Setup
-
-Start PostgreSQL:
+macOS/Linux:
 
 ```bash
-docker compose up -d postgres
+./scripts/setup.sh        # or: make setup
+cd apps/api && .venv/bin/python -m app.cli signal
 ```
 
-Backend:
+Windows PowerShell:
+
+```powershell
+.\scripts\setup.ps1
+cd apps\api; .venv\Scripts\python.exe -m app.cli signal
+```
+
+No Docker, no env files: the database defaults to a local SQLite file
+(`apps/api/bps.db`, created automatically). To use Postgres instead, start
+`docker compose up -d postgres` and set
+`DATABASE_URL=postgresql+psycopg://spx:spx@localhost:5432/spx_spread_trader`.
+
+## Day-to-day use
 
 ```bash
 cd apps/api
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
-copy .env.example .env
-alembic upgrade head
-uvicorn app.main:app --reload
+.venv/bin/python -m app.cli signal                 # fresh scan + entry verdict
+.venv/bin/python -m app.cli candidates             # latest stored candidates
+.venv/bin/python -m app.cli approve <id>           # ids accept the 8-char prefix shown
+.venv/bin/python -m app.cli paper-trade <id>       # risk-checked simulated fill
+.venv/bin/python -m app.cli positions              # marks + exit signals
+.venv/bin/python -m app.cli close <id>             # close a paper position
 ```
 
-On macOS/Linux: use `source .venv/bin/activate` instead of `.venv\Scripts\activate`, and `cp .env.example .env` instead of `copy .env.example .env`.
+`make signal`, `make positions`, and `make test` wrap the common ones.
 
-Frontend:
+## How the indicator decides
+
+Entry filters (a candidate must pass all of them): 35-55 DTE (target 45),
+PM-settled, short-put delta -0.20 to -0.10, credit at least 20% of spread
+width, return on risk at least 8%, widths 25/50/100. Survivors are scored
+0-100 on delta fit, return on risk, liquidity, distance to the short strike,
+DTE, and width. Verdict: best score >= 70 `ENTER`, 55-69 `WATCH`, below that
+or no candidates `NO_TRADE`.
+
+Exit triggers (from the risk limits, editable via the API): take profit at
+50-75% of max profit captured, stop loss when the mark reaches 2x entry
+credit, delta breach when |short delta| exceeds 0.30, expiration risk at
+7 DTE. `positions` shows the take-profit and stop prices before they trigger.
+
+## Configuration
+
+Environment variables (all optional; defaults are the safe ones):
+`DATABASE_URL`, `BROKER_MODE=paper`, `LIVE_TRADING_ENABLED=false`,
+`MARKET_DATA_MODE=mock`, `REQUIRE_MANUAL_APPROVAL=true`,
+`API_CORS_ORIGINS=http://localhost:3000`, `ENABLE_SCHEDULER=false`.
+See `apps/api/.env.example`. Risk limits (max loss per trade, position caps,
+exit thresholds) live in the database and are read/updated through
+`GET|PUT /api/config/risk-limits`.
+
+## Optional dashboard
 
 ```bash
-npm install
-copy apps\web\.env.local.example apps\web\.env.local
-npm run web:dev
+make api        # FastAPI on :8000
+npm install && npm run web:dev   # Next.js on :3000
 ```
 
-On macOS/Linux: use `cp apps/web/.env.local.example apps/web/.env.local` instead of `copy apps\web\.env.local.example apps\web\.env.local`.
-
-Then open `http://localhost:3000`.
+API: `GET /health`, `POST /api/scan`, `GET /api/candidates`,
+`POST /api/candidates/{id}/approve|reject|paper-trade`, `GET /api/positions`,
+`POST /api/positions/{id}/close-paper`, `GET|PUT /api/config/risk-limits`,
+`GET /api/orders`, `GET /api/audit-logs`.
 
 ## Tests
 
-Backend:
-
 ```bash
-cd apps/api
-python -m pytest -q
+make test       # backend pytest suite
 ```
 
-Root shortcut:
+## Layout
 
-```bash
-npm test
+```text
+apps/api/    FastAPI backend, scanner, risk engine, signals, CLI, tests
+apps/web/    optional Next.js dashboard
+packages/    shared TypeScript types
+scripts/     one-command setup (setup.sh / setup.ps1)
 ```
-
-Frontend build:
-
-```bash
-npm run web:build
-```
-
-## Paper Mode
-
-`POST /api/scan` uses the mock market-data provider to generate SPX/SPXW option quotes, filters for roughly 45 DTE PM-settled put spreads, calculates spread economics, and stores candidates.
-
-`POST /api/candidates/{id}/paper-trade` runs the candidate through the risk engine, builds a two-leg net-credit limit order, and records a simulated fill and paper position.
-
-## Live Trading
-
-Live trading is intentionally not implemented in v1. The broker abstraction includes `paper`, `dry_run_live`, and `live` modes so IBKR or tastytrade can be added later, but only `paper` is operational. A future live mode should first add dry-run broker previews using real account connectivity without order submission.
-
-## API Highlights
-
-- `GET /health`
-- `POST /api/scan`
-- `GET /api/candidates`
-- `POST /api/candidates/{id}/paper-trade`
-- `POST /api/candidates/{id}/approve`
-- `POST /api/candidates/{id}/reject`
-- `GET /api/positions`
-- `POST /api/positions/{id}/close-paper`
-- `GET /api/config/risk-limits`
-- `PUT /api/config/risk-limits`
-- `GET /api/orders`
-- `GET /api/audit-logs`
-

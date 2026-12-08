@@ -9,7 +9,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     database_url: str = Field(
-        default="postgresql+psycopg://spx:spx@localhost:5432/spx_spread_trader",
+        # Zero-setup default for the CLI tool; set DATABASE_URL to a
+        # postgresql+psycopg:// URL (see docker-compose.yml) for Postgres.
+        default="sqlite:///./bps.db",
         alias="DATABASE_URL",
     )
     live_trading_enabled: bool = Field(default=False, alias="LIVE_TRADING_ENABLED")
