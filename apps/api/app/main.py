@@ -1,3 +1,6 @@
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -9,7 +12,23 @@ from app.routers import audit_logs, candidates, health, orders, positions, risk_
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    api = FastAPI(title="SPX Spread Trader", version="0.1.0")
+
+    # Lifespan replaces the deprecated @app.on_event startup/shutdown hooks.
+    # The scheduler is only built when enabled, started once the app is
+    # serving, and stopped (without waiting) on shutdown, as before.
+    lifespan = None
+    if settings.enable_scheduler:
+        scheduler = build_scheduler(SessionLocal)
+
+        @asynccontextmanager
+        async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+            scheduler.start()
+            try:
+                yield
+            finally:
+                scheduler.shutdown(wait=False)
+
+    api = FastAPI(title="SPX Spread Trader", version="0.1.0", lifespan=lifespan)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -26,20 +45,7 @@ def create_app() -> FastAPI:
     api.include_router(positions.router)
     api.include_router(orders.router)
     api.include_router(audit_logs.router)
-
-    if settings.enable_scheduler:
-        scheduler = build_scheduler(SessionLocal)
-
-        @api.on_event("startup")
-        def start_scheduler() -> None:
-            scheduler.start()
-
-        @api.on_event("shutdown")
-        def stop_scheduler() -> None:
-            scheduler.shutdown(wait=False)
-
     return api
 
 
 app = create_app()
-
