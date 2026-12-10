@@ -35,8 +35,11 @@ def create_app() -> FastAPI:
         # Dashboard uses plain API requests, not browser credentials;
         # keep credentialed CORS off so widening origins stays safe.
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        # Only what the dashboard actually sends: GET/POST/PUT requests
+        # with a JSON content type (see apps/web/lib/api.ts). Narrowing
+        # from "*" keeps a widened origin list from blessing the rest.
+        allow_methods=["GET", "POST", "PUT"],
+        allow_headers=["Content-Type"],
     )
     api.include_router(health.router)
     api.include_router(risk_limits.router)

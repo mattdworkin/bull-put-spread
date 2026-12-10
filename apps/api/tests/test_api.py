@@ -35,3 +35,24 @@ def test_api_smoke_flow(client: TestClient):
     assert client.get("/api/orders").status_code == 200
     assert client.get("/api/audit-logs").status_code == 200
 
+
+def test_cors_preflight_only_allows_dashboard_methods_and_headers(client: TestClient):
+    origin = {"Origin": "http://localhost:3000"}
+    for method in ("GET", "POST", "PUT"):
+        response = client.options(
+            "/api/config/risk-limits",
+            headers={**origin, "Access-Control-Request-Method": method,
+                     "Access-Control-Request-Headers": "content-type"},
+        )
+        assert response.status_code == 200, method
+        assert response.headers["access-control-allow-origin"] == origin["Origin"]
+        assert "content-type" in response.headers["access-control-allow-headers"].lower()
+    # Methods/headers the dashboard never sends stay unblessed.
+    for method, headers in (("DELETE", "content-type"), ("PUT", "authorization")):
+        response = client.options(
+            "/api/config/risk-limits",
+            headers={**origin, "Access-Control-Request-Method": method,
+                     "Access-Control-Request-Headers": headers},
+        )
+        assert response.status_code == 400, (method, headers)
+
