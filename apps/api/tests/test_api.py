@@ -56,3 +56,29 @@ def test_cors_preflight_only_allows_dashboard_methods_and_headers(client: TestCl
         )
         assert response.status_code == 400, (method, headers)
 
+
+
+def test_candidate_terminal_states_are_final(client: TestClient):
+    scan = client.post("/api/scan")
+    assert scan.status_code == 200
+    candidates = scan.json()["candidates"]
+    assert len(candidates) >= 2
+    traded_id = candidates[0]["id"]
+    rejected_id = candidates[1]["id"]
+
+    # Rejected candidates cannot be traded, but a human may reconsider.
+    assert client.post(f"/api/candidates/{rejected_id}/reject").status_code == 200
+    assert client.post(f"/api/candidates/{rejected_id}/paper-trade").status_code == 409
+    assert client.post(f"/api/candidates/{rejected_id}/approve").status_code == 200
+
+    # Once paper-traded, the decision is final: no re-trade (which used to
+    # open a duplicate position), no rewriting it back to APPROVED/REJECTED.
+    assert client.post(f"/api/candidates/{traded_id}/approve").status_code == 200
+    assert client.post(f"/api/candidates/{traded_id}/paper-trade").status_code == 200
+    assert client.get(f"/api/candidates/{traded_id}").json()["status"] == "PAPER_TRADED"
+    assert len(client.get("/api/positions").json()) == 1
+    for action in ("approve", "reject", "paper-trade"):
+        response = client.post(f"/api/candidates/{traded_id}/{action}")
+        assert response.status_code == 409, action
+        assert "PAPER_TRADED" in response.json()["detail"]
+    assert len(client.get("/api/positions").json()) == 1

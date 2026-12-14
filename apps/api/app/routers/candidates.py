@@ -16,6 +16,26 @@ from app.services.scanner import BullPutSpreadScanner, ScannerConfig
 
 router = APIRouter(prefix="/api/candidates", tags=["candidates"])
 
+# A candidate's lifecycle is WATCHING -> APPROVED/REJECTED -> PAPER_TRADED
+# (or PAPER_REJECTED when the broker refuses the order). Once paper-traded,
+# the decision is history: re-approving, re-rejecting, or trading it again
+# must not silently rewrite it or open a duplicate position.
+_PRE_TRADE_STATUSES = frozenset({"WATCHING", "APPROVED", "REJECTED"})
+_TRADABLE_STATUSES = frozenset({"WATCHING", "APPROVED"})
+
+
+def _require_status(row: SpreadCandidate, allowed: frozenset, action: str) -> None:
+    """Reject a transition that does not apply to the candidate's state.
+
+    409, not 400: the request is well-formed but conflicts with the
+    candidate's current lifecycle state.
+    """
+    if row.status not in allowed:
+        raise HTTPException(
+            status_code=409,
+            detail=f"cannot {action} candidate in status {row.status}",
+        )
+
 
 @router.post("", include_in_schema=False)
 def forbidden_post_candidates():
@@ -36,6 +56,7 @@ def get_candidate(candidate_id: UUID, db: Session = Depends(get_db)):
 @router.post("/{candidate_id}/approve", response_model=CandidateRead)
 def approve_candidate(candidate_id: UUID, db: Session = Depends(get_db)):
     row = _get_candidate(candidate_id, db)
+    _require_status(row, _PRE_TRADE_STATUSES, "approve")
     row.status = "APPROVED"
     db.add(AuditLog(event_type="APPROVE", entity_type="candidate", entity_id=str(row.id), details={"manual": True}))
     db.commit()
@@ -46,6 +67,7 @@ def approve_candidate(candidate_id: UUID, db: Session = Depends(get_db)):
 @router.post("/{candidate_id}/reject", response_model=CandidateRead)
 def reject_candidate(candidate_id: UUID, db: Session = Depends(get_db)):
     row = _get_candidate(candidate_id, db)
+    _require_status(row, _PRE_TRADE_STATUSES, "reject")
     row.status = "REJECTED"
     db.add(AuditLog(event_type="REJECT", entity_type="candidate", entity_id=str(row.id), details={"manual": True}))
     db.commit()
@@ -56,6 +78,7 @@ def reject_candidate(candidate_id: UUID, db: Session = Depends(get_db)):
 @router.post("/{candidate_id}/paper-trade", response_model=OrderResult)
 def paper_trade_candidate(candidate_id: UUID, quantity: int = 1, db: Session = Depends(get_db)):
     row = _get_candidate(candidate_id, db)
+    _require_status(row, _TRADABLE_STATUSES, "paper-trade")
     short_snapshot = _latest_snapshot(row.short_put_contract_id, db)
     long_snapshot = _latest_snapshot(row.long_put_contract_id, db)
     candidate = candidate_row_to_service_candidate(row, short_snapshot, long_snapshot)
