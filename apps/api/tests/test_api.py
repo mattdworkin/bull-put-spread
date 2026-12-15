@@ -1,4 +1,10 @@
+from uuid import UUID
+
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+
+from app.routers.candidates import paper_trade_candidate
 
 
 def test_api_smoke_flow(client: TestClient):
@@ -82,3 +88,26 @@ def test_candidate_terminal_states_are_final(client: TestClient):
         assert response.status_code == 409, action
         assert "PAPER_TRADED" in response.json()["detail"]
     assert len(client.get("/api/positions").json()) == 1
+
+
+def test_paper_trade_rejects_quantity_below_one(client: TestClient, db_session):
+    scan = client.post("/api/scan")
+    assert scan.status_code == 200
+    candidate_id = scan.json()["candidates"][0]["id"]
+    status_before = client.get(f"/api/candidates/{candidate_id}").json()["status"]
+
+    for quantity in (0, -2):
+        response = client.post(
+            f"/api/candidates/{candidate_id}/paper-trade",
+            params={"quantity": quantity},
+        )
+        assert response.status_code == 422, quantity
+    # The CLI calls the handler directly, bypassing FastAPI validation,
+    # so the handler itself must reject it too (not raise ValueError).
+    with pytest.raises(HTTPException) as excinfo:
+        paper_trade_candidate(UUID(candidate_id), quantity=0, db=db_session)
+    assert excinfo.value.status_code == 422
+
+    # Nothing traded, and the candidate was not rewritten.
+    assert client.get("/api/positions").json() == []
+    assert client.get(f"/api/candidates/{candidate_id}").json()["status"] == status_before

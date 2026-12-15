@@ -1,7 +1,8 @@
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -76,7 +77,13 @@ def reject_candidate(candidate_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/{candidate_id}/paper-trade", response_model=OrderResult)
-def paper_trade_candidate(candidate_id: UUID, quantity: int = 1, db: Session = Depends(get_db)):
+def paper_trade_candidate(candidate_id: UUID, quantity: Annotated[int, Query(ge=1)] = 1, db: Session = Depends(get_db)):
+    # Query(ge=1) covers HTTP callers; the CLI calls this directly,
+    # bypassing FastAPI validation. Reject before any risk check or
+    # audit write: the order builder's ValueError would otherwise
+    # surface as a 500 (HTTP) or a traceback (CLI).
+    if quantity < 1:
+        raise HTTPException(status_code=422, detail="quantity must be at least 1")
     row = _get_candidate(candidate_id, db)
     _require_status(row, _TRADABLE_STATUSES, "paper-trade")
     short_snapshot = _latest_snapshot(row.short_put_contract_id, db)
