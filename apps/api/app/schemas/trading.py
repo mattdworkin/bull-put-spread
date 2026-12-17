@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 json_model_config = ConfigDict(from_attributes=True, json_encoders={Decimal: float})
@@ -155,6 +155,21 @@ class RiskLimitsUpdate(BaseModel):
     stop_loss_multiple: Decimal | None = None
     delta_exit_abs: Decimal | None = None
     expiration_risk_dte: int | None = None
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self) -> "RiskLimitsUpdate":
+        # Fields are optional so a partial update can omit them, but every
+        # risk-limit column is non-nullable: an explicit JSON null would be
+        # setattr'd onto the row and fail the commit with a 500. Reject it
+        # as the 422 it is; omitting the field leaves it unchanged.
+        null_fields = sorted(
+            field for field in self.model_fields_set if getattr(self, field) is None
+        )
+        if null_fields:
+            raise ValueError(
+                f"risk limit fields must not be null: {', '.join(null_fields)}"
+            )
+        return self
 
 
 class RiskDecision(BaseModel):

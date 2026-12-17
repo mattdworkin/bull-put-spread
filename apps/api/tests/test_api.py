@@ -42,6 +42,19 @@ def test_api_smoke_flow(client: TestClient):
     assert client.get("/api/audit-logs").status_code == 200
 
 
+def test_risk_limits_update_rejects_explicit_nulls(client: TestClient):
+    before = client.get("/api/config/risk-limits").json()
+
+    # Every risk-limit column is non-nullable, so an explicit null used to
+    # be setattr'd onto the row and fail the commit with a 500. Omitting a
+    # field still means "leave it unchanged"; null is a 422.
+    for field in ("max_open_positions", "max_loss_per_trade", "manual_approval_required"):
+        response = client.put("/api/config/risk-limits", json={field: None})
+        assert response.status_code == 422, field
+
+    assert client.get("/api/config/risk-limits").json() == before
+
+
 def test_cors_preflight_only_allows_dashboard_methods_and_headers(client: TestClient):
     origin = {"Origin": "http://localhost:3000"}
     for method in ("GET", "POST", "PUT"):
