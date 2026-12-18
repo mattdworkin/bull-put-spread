@@ -1,9 +1,12 @@
+from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.models import Position
 from app.routers.candidates import paper_trade_candidate
 
 
@@ -124,3 +127,35 @@ def test_paper_trade_rejects_quantity_below_one(client: TestClient, db_session):
     # Nothing traded, and the candidate was not rewritten.
     assert client.get("/api/positions").json() == []
     assert client.get(f"/api/candidates/{candidate_id}").json()["status"] == status_before
+
+
+def test_close_paper_position_with_zero_mark(client: TestClient, db_session):
+    # A current_mark of exactly 0 means the spread is worthless (max
+    # profit captured), not that the mark is missing. The close used to
+    # fall back to entry_credit via `or`, recording a fill at a price
+    # the spread never traded at.
+    position = Position(
+        underlying="SPX",
+        expiration=date(2027, 1, 15),
+        quantity=1,
+        short_strike=Decimal("5000"),
+        long_strike=Decimal("4990"),
+        entry_credit=Decimal("1.25"),
+        current_mark=Decimal("0"),
+        unrealized_pnl=Decimal("125.00"),
+        status="OPEN",
+    )
+    db_session.add(position)
+    db_session.commit()
+
+    response = client.post(f"/api/positions/{position.id}/close-paper")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "CLOSED"
+    assert body["current_mark"] == 0
+    assert body["realized_pnl"] == 125.00
+
+    orders = client.get("/api/orders").json()
+    assert len(orders) == 1
+    assert orders[0]["fill_price"] == 0
+    assert orders[0]["limit_price"] == 0

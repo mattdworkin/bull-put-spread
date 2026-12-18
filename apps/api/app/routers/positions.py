@@ -33,9 +33,18 @@ def close_paper_position(position_id: UUID, db: Session = Depends(get_db)):
     position = _get_position(position_id, db)
     if position.status == "CLOSED":
         return PositionRead.model_validate(position)
-    close_price = money(position.current_mark or position.entry_credit)
+    # A mark of exactly 0 is a real price (the spread expired worthless,
+    # max profit), not a missing mark: `or` would fall back to the entry
+    # credit and record a close that never happened at that price.
+    close_price = money(
+        position.current_mark
+        if position.current_mark is not None
+        else position.entry_credit
+    )
     now = datetime.now(timezone.utc)
-    position.realized_pnl = position.unrealized_pnl or 0
+    position.realized_pnl = (
+        position.unrealized_pnl if position.unrealized_pnl is not None else 0
+    )
     position.status = "CLOSED"
     position.exit_signal = None
     order = Order(
