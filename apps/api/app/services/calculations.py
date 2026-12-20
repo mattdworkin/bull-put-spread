@@ -69,6 +69,11 @@ def calculate_percent_max_profit_captured(entry_credit: Decimal, current_mark: D
 
 def is_quote_stale(last_updated: datetime, max_age_minutes: int, now: datetime | None = None) -> bool:
     now = now or datetime.now(timezone.utc)
+    # Naive timestamps are read as UTC on both sides; normalizing only
+    # last_updated made a naive `now` raise TypeError against an aware
+    # quote time (and vice versa the subtraction was already safe).
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     if last_updated.tzinfo is None:
         last_updated = last_updated.replace(tzinfo=timezone.utc)
     return (now - last_updated).total_seconds() > max_age_minutes * 60
