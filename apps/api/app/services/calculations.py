@@ -5,9 +5,14 @@ SPX_MULTIPLIER = Decimal("100")
 
 
 def to_decimal(value: object) -> Decimal:
-    if isinstance(value, Decimal):
-        return value
-    return Decimal(str(value))
+    result = value if isinstance(value, Decimal) else Decimal(str(value))
+    # NaN slips past every <= 0 guard below and Infinity/NaN then blow up
+    # inside quantize() as decimal.InvalidOperation, far from the bad
+    # input. Reject non-finite values here, at the boundary, instead of
+    # inventing a 0 that would read as a real quote/risk number.
+    if not result.is_finite():
+        raise ValueError(f"non-finite numeric value: {value!r}")
+    return result
 
 
 def money(value: Decimal) -> Decimal:
