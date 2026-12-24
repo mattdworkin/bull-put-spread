@@ -37,12 +37,21 @@ class RiskEngine:
             hard_blocks.append("long put is missing")
         if candidate.max_loss is None or candidate.max_loss <= 0:
             hard_blocks.append("max loss cannot be calculated")
+        # The checks below must not dereference/divide by the values just
+        # hard-blocked as missing/invalid: a corrupt candidate should get
+        # a blocked RiskDecision, not crash the validation it failed.
+        credit_pct_of_width = (
+            candidate.credit_mid / candidate.width
+            if candidate.width is not None and candidate.width > 0
+            else None
+        )
+        if credit_pct_of_width is None:
+            hard_blocks.append("spread width cannot be calculated")
 
         now = datetime.now(timezone.utc)
         stale_minutes = int(self._limit(limits, "quote_stale_minutes", 15))
-        if is_quote_stale(candidate.short_put.last_updated, stale_minutes, now) or is_quote_stale(
-            candidate.long_put.last_updated, stale_minutes, now
-        ):
+        legs = [leg for leg in (candidate.short_put, candidate.long_put) if leg is not None]
+        if any(is_quote_stale(leg.last_updated, stale_minutes, now) for leg in legs):
             hard_blocks.append("quote data is stale")
 
         allowed_expiration_types = set(self._limit(limits, "allowed_expiration_types", ["PM"]) or [])
@@ -50,11 +59,11 @@ class RiskEngine:
             hard_blocks.append("expiration type is not allowed")
 
         per_trade_limit = to_decimal(self._limit(limits, "max_loss_per_trade", Decimal("5000")))
-        if candidate.max_loss > per_trade_limit:
+        if candidate.max_loss is not None and candidate.max_loss > per_trade_limit:
             hard_blocks.append("max loss exceeds per-trade limit")
 
         min_credit_pct = to_decimal(self._limit(limits, "min_credit_pct_of_width", Decimal("0.20")))
-        if candidate.credit_mid / candidate.width < min_credit_pct:
+        if credit_pct_of_width is not None and credit_pct_of_width < min_credit_pct:
             hard_blocks.append("credit is below minimum")
 
         min_return = to_decimal(self._limit(limits, "min_return_on_risk", Decimal("0.08")))
@@ -67,7 +76,11 @@ class RiskEngine:
         if self._is_duplicate(candidate, positions):
             hard_blocks.append("candidate duplicates an existing open position")
 
-        portfolio_max_loss = self._portfolio_max_loss(positions) + candidate.max_loss + to_decimal(open_order_risk)
+        portfolio_max_loss = (
+            self._portfolio_max_loss(positions)
+            + (candidate.max_loss if candidate.max_loss is not None else Decimal("0"))
+            + to_decimal(open_order_risk)
+        )
         portfolio_cap = to_decimal(self._limit(limits, "max_portfolio_max_loss", Decimal("25000")))
         if portfolio_max_loss > portfolio_cap:
             hard_blocks.append("portfolio max loss would exceed limit")
@@ -83,7 +96,7 @@ class RiskEngine:
 
         metrics = {
             "candidate_max_loss": candidate.max_loss,
-            "candidate_credit_pct_of_width": candidate.credit_mid / candidate.width,
+            "candidate_credit_pct_of_width": credit_pct_of_width,
             "candidate_return_on_risk": candidate.return_on_risk,
             "portfolio_max_loss_after_trade": portfolio_max_loss,
             "open_positions": len(positions),
@@ -97,6 +110,8 @@ class RiskEngine:
         return default if value is None else value
 
     def _is_duplicate(self, candidate: BullPutSpreadCandidate, positions: list[object]) -> bool:
+        if candidate.short_put is None or candidate.long_put is None:
+            return False
         for position in positions:
             if (
                 getattr(position, "underlying", None) == candidate.underlying
