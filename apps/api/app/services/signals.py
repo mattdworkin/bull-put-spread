@@ -11,11 +11,25 @@ signals must label the data as mock.
 
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 # Entry verdict thresholds on the scanner's 0-100 total_score.
 ENTER_MIN_SCORE = Decimal("70")
 WATCH_MIN_SCORE = Decimal("55")
+
+
+def _finite(value) -> Decimal | None:
+    """value as a finite Decimal, else None.
+
+    Decimal('NaN') comparisons raise InvalidOperation and a zero width
+    divides by zero, so one corrupt candidate/position metric used to
+    crash the whole signal instead of just being unusable.
+    """
+    try:
+        number = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    return number if number.is_finite() else None
 
 
 @dataclass
@@ -52,12 +66,24 @@ def entry_signal(candidates: list) -> EntrySignal:
             reasons=["no candidate passed the entry filters (DTE, delta, credit, return on risk)"],
         )
 
-    best = max(candidates, key=lambda c: c.total_score)
+    scored = [c for c in candidates if _finite(c.total_score) is not None]
+    if not scored:
+        return EntrySignal(
+            verdict="NO_TRADE",
+            best_score=None,
+            candidate_count=len(candidates),
+            reasons=["no candidate has a usable (finite) total score"],
+        )
+    best = max(scored, key=lambda c: _finite(c.total_score))
+    width, credit = _finite(best.width), _finite(best.credit_mid)
+    credit_pct = (f"{(credit / width * 100):.0f}% of width"
+                  if width is not None and width > 0 and credit is not None
+                  else "width unavailable")
     reasons = [
         f"best candidate score {best.total_score:.0f}/100 "
         f"({best.short_strike:.0f}/{best.long_strike:.0f} put spread, {best.dte} DTE)",
         f"credit {best.credit_mid} on {best.width:.0f} width "
-        f"({(best.credit_mid / best.width * 100):.0f}% of width), "
+        f"({credit_pct}), "
         f"return on risk {(best.return_on_risk * 100):.1f}%",
         f"short delta {best.short_delta}, breakeven {best.breakeven}, "
         f"max loss {best.max_loss} per contract",
@@ -96,8 +122,9 @@ def exit_signal(position, limits, today: date | None = None) -> ExitSignal:
         dte=dte,
     )
 
-    captured = position.percent_max_profit_captured
-    mark = position.current_mark
+    captured = _finite(position.percent_max_profit_captured)
+    mark = _finite(position.current_mark)
+    short_delta = _finite(position.short_delta)
     if captured is not None and captured >= limits.take_profit_min_pct:
         signal.verdict = "TAKE_PROFIT"
         signal.reasons.append(
@@ -107,7 +134,7 @@ def exit_signal(position, limits, today: date | None = None) -> ExitSignal:
     elif mark is not None and mark >= stop_loss_price:
         signal.verdict = "STOP_LOSS"
         signal.reasons.append(f"mark {mark} reached stop {stop_loss_price} ({limits.stop_loss_multiple}x entry credit)")
-    elif position.short_delta is not None and abs(position.short_delta) > limits.delta_exit_abs:
+    elif short_delta is not None and abs(short_delta) > limits.delta_exit_abs:
         signal.verdict = "DELTA_BREACH"
         signal.reasons.append(f"short delta {position.short_delta} beyond exit limit {limits.delta_exit_abs}")
     elif dte <= limits.expiration_risk_dte:
@@ -120,7 +147,7 @@ def exit_signal(position, limits, today: date | None = None) -> ExitSignal:
             bits.append(f"captured {(captured * 100):.0f}% of max profit")
         if mark is not None:
             bits.append(f"mark {mark} vs take-profit {take_profit_price:.2f} / stop {stop_loss_price:.2f}")
-        if position.short_delta is not None:
+        if short_delta is not None:
             bits.append(f"short delta {position.short_delta} (exit beyond {limits.delta_exit_abs})")
         signal.reasons.append("; ".join(bits))
     return signal

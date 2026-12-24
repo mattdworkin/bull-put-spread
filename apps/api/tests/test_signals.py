@@ -69,3 +69,28 @@ def test_exit_signal_triggers():
     assert exit_signal(position(short_delta=Decimal("-0.35")), limits()).verdict == "DELTA_BREACH"
     near = position(expiration=date.today() + timedelta(days=5))
     assert exit_signal(near, limits()).verdict == "EXPIRATION_RISK"
+
+
+def test_entry_signal_corrupt_candidate_does_not_crash():
+    # Zero width divided by zero in the reasons; a NaN score raised
+    # decimal.InvalidOperation in max()/comparisons.
+    zero_width = candidate("82")
+    zero_width.width = Decimal("0")
+    signal = entry_signal([zero_width])
+    assert signal.verdict == "ENTER"
+    assert any("width unavailable" in r for r in signal.reasons)
+    nan_score = candidate("82")
+    nan_score.total_score = Decimal("NaN")
+    assert entry_signal([nan_score]).verdict == "NO_TRADE"
+    # A corrupt candidate must not hide a usable one.
+    assert entry_signal([nan_score, candidate("60")]).verdict == "WATCH"
+
+
+def test_exit_signal_non_finite_metrics_do_not_crash():
+    signal = exit_signal(
+        position(percent_max_profit_captured=Decimal("NaN"),
+                 current_mark=Decimal("Infinity"),
+                 short_delta=Decimal("NaN")),
+        limits(),
+    )
+    assert signal.verdict == "HOLD"
