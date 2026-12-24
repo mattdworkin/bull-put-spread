@@ -17,7 +17,17 @@ class SpreadOrderBuilder:
     ) -> SpreadOrder:
         if quantity < 1:
             raise ValueError("quantity must be at least 1")
-        credit = money(limit_price or candidate.credit_mid)
+        # `limit_price or credit_mid` silently replaced an explicit
+        # Decimal("0") limit with the mid credit, and a negative or
+        # non-finite credit reached money()/the broker unchecked
+        # (quantize raises InvalidOperation on NaN/Infinity). A
+        # NET_CREDIT order needs a real, positive credit either way.
+        credit = limit_price if limit_price is not None \
+            else candidate.credit_mid
+        if not credit.is_finite() or credit <= 0:
+            raise ValueError(
+                f"limit_price/credit must be finite and > 0, got {credit!r}")
+        credit = money(credit)
         return SpreadOrder(
             strategy="BULL_PUT_SPREAD",
             underlying=candidate.underlying,

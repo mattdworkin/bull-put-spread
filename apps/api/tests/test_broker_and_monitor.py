@@ -126,3 +126,23 @@ class StaticProvider:
             ),
         ]
 
+
+
+def test_order_builder_rejects_non_positive_or_non_finite_credit():
+    import pytest
+
+    candidate = _candidate()
+    # An explicit zero limit used to fall through to credit_mid silently.
+    for bad in (Decimal("0"), Decimal("-1.00"), Decimal("NaN"),
+                Decimal("Infinity")):
+        with pytest.raises(ValueError, match="finite and > 0"):
+            SpreadOrderBuilder().build_opening_order(
+                candidate, limit_price=bad)
+    # Same for a corrupt candidate mid when no limit is given.
+    corrupt = candidate.model_copy(update={"credit_mid": Decimal("NaN")})
+    with pytest.raises(ValueError, match="finite and > 0"):
+        SpreadOrderBuilder().build_opening_order(corrupt)
+    # A valid explicit limit is used as given (rounded to cents).
+    order = SpreadOrderBuilder().build_opening_order(
+        candidate, limit_price=Decimal("1.234"))
+    assert order.limit_price == Decimal("1.23")
