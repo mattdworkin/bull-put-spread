@@ -146,3 +146,22 @@ def test_order_builder_rejects_non_positive_or_non_finite_credit():
     order = SpreadOrderBuilder().build_opening_order(
         candidate, limit_price=Decimal("1.234"))
     assert order.limit_price == Decimal("1.23")
+
+
+def test_order_builder_rejects_credit_that_rounds_to_zero():
+    import pytest
+
+    candidate = _candidate()
+    # Positive but under half a cent: passed the > 0 check, then
+    # money() rounded it to a $0.00 NET_CREDIT limit price.
+    for bad in (Decimal("0.001"), Decimal("0.004")):
+        with pytest.raises(ValueError, match="rounds to"):
+            SpreadOrderBuilder().build_opening_order(
+                candidate, limit_price=bad)
+    corrupt = candidate.model_copy(update={"credit_mid": Decimal("0.004")})
+    with pytest.raises(ValueError, match="rounds to"):
+        SpreadOrderBuilder().build_opening_order(corrupt)
+    # Half a cent rounds half-up to the smallest real credit.
+    order = SpreadOrderBuilder().build_opening_order(
+        candidate, limit_price=Decimal("0.005"))
+    assert order.limit_price == Decimal("0.01")

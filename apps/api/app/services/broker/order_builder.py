@@ -28,6 +28,13 @@ class SpreadOrderBuilder:
             raise ValueError(
                 f"limit_price/credit must be finite and > 0, got {credit!r}")
         credit = money(credit)
+        # A positive credit under half a cent (e.g. Decimal("0.004"))
+        # passes the check above but rounds to a $0.00 limit price:
+        # that is not a NET_CREDIT order anyone meant to place.
+        if credit <= 0:
+            raise ValueError(
+                "limit_price/credit rounds to $0.00; a NET_CREDIT order "
+                "needs a credit of at least $0.01")
         return SpreadOrder(
             strategy="BULL_PUT_SPREAD",
             underlying=candidate.underlying,
